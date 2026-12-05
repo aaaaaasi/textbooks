@@ -1,3 +1,4 @@
+import "@/lib/node-edge-bridge"
 import { getCatalog } from "@/lib/catalog"
 import { handleCatalog } from "@/lib/edge/routes"
 

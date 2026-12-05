@@ -20,7 +20,8 @@ import {
   type PdfResolve,
   type SmarteduAuthCreds,
 } from "../smartedu"
-import { resTypeOf, type BookRecord } from "../catalog"
+import type { BookRecord } from "../catalog"
+import { resTypeOf } from "../res-type"
 import {
   CORS_HEADERS,
   getEdgeCache,
@@ -33,6 +34,7 @@ import {
 import { loadEdgeCatalog } from "./catalog-provider"
 import { syncCatalogOnEdge } from "./catalog-sync"
 import { buildCoverPlaceholderResponse } from "./cover-svg"
+import { getNodeEdgeHooks } from "./node-hooks"
 import { isWorkerdRuntime, type CloudflareEnv, type ExecutionContextLike } from "./types"
 
 const VALID_ID_RE = /^[0-9a-f-]{16,64}$/i
@@ -391,43 +393,31 @@ const COVER_CACHE_HEADERS: Record<string, string> = {
 
 async function tryNodeCoverRead(id: string): Promise<Response | null> {
   if (isWorkerdRuntime()) return null
+  const hooks = getNodeEdgeHooks()
+  if (!hooks) return null
   try {
-    const { readFile } = await import("node:fs/promises")
-    const coverDir = [process.cwd(), "data", "covers"].join("/")
-    for (const [ext, mime] of [
-      ["jpg", "image/jpeg"],
-      ["png", "image/png"],
-    ] as const) {
-      try {
-        const file = [coverDir, `${id}.${ext}`].join("/")
-        const buf = await readFile(file)
-        if (buf.byteLength === 0) continue
-        return new Response(new Uint8Array(buf), {
-          status: 200,
-          headers: withCors({
-            "Content-Type": mime,
-            "Content-Length": String(buf.byteLength),
-            ...COVER_CACHE_HEADERS,
-            "X-Cache-Source": "node-disk",
-          }),
-        })
-      } catch {
-        // 继续尝试下一扩展名
-      }
-    }
+    const hit = await hooks.readCover(id)
+    if (!hit) return null
+    return new Response(hit.bytes, {
+      status: 200,
+      headers: withCors({
+        "Content-Type": hit.mime,
+        "Content-Length": String(hit.bytes.byteLength),
+        ...COVER_CACHE_HEADERS,
+        "X-Cache-Source": "node-disk",
+      }),
+    })
   } catch {
-    // 非 Node 环境忽略
+    return null
   }
-  return null
 }
 
 async function tryNodeCoverWrite(id: string, ext: "jpg" | "png", bytes: Uint8Array): Promise<void> {
   if (isWorkerdRuntime()) return
+  const hooks = getNodeEdgeHooks()
+  if (!hooks) return
   try {
-    const { mkdir, writeFile } = await import("node:fs/promises")
-    const coverDir = [process.cwd(), "data", "covers"].join("/")
-    await mkdir(coverDir, { recursive: true })
-    await writeFile([coverDir, `${id}.${ext}`].join("/"), bytes)
+    await hooks.writeCover(id, ext, bytes)
   } catch {
     // 只读文件系统时静默跳过
   }
@@ -949,13 +939,12 @@ export async function handleDownload(
     }
   }
 
-  // ② Node.js 本地磁盘 LRU 缓存命中（仅非 Workers 环境）
-  if (!isWorkerdRuntime()) {
+  // ② Node.js 本地磁盘 LRU 缓存命中（通过 node-edge-bridge 注入，绝不污染 Cloudflare 边缘打包）
+  const nodeHooks = !isWorkerdRuntime() ? getNodeEdgeHooks() : null
+  if (nodeHooks) {
     try {
-      const pdfCache = await import("../pdf-cache")
-      const cachedPath = await pdfCache.getPdfPath(id)
-      if (cachedPath) {
-        const res = await pdfCache.serveFileRange(cachedPath, rangeHeader, base)
+      const res = await nodeHooks.serveCachedPdf(id, rangeHeader, base)
+      if (res) {
         const h = withCors(res.headers)
         h.set("X-Cache-Source", "node-disk")
         return new Response(res.body, { status: res.status, headers: h })
@@ -1014,15 +1003,14 @@ export async function handleDownload(
   }
 
   // ④ Node.js 整本请求且无 Range：保留 6×4MB 并行拉取 + 落盘缓存管线
-  if (!isWorkerdRuntime() && !rangeHeader) {
+  if (nodeHooks && !rangeHeader) {
     try {
-      const pdfCache = await import("../pdf-cache")
       let total = pdf.size > 0 ? pdf.size : null
       const probed = await probeTotalSize(pdf.urls, signal, creds)
       if (probed) total = probed
 
-      if (total && !pdfCache.isWriteActive(id)) {
-        const session = await pdfCache.WriteSession.open(id)
+      if (total) {
+        const session = await nodeHooks.openPdfWriteSession(id)
         if (session) {
           const stream = nodeParallelPipeline(pdf.urls, total, {
             signal,

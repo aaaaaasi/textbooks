@@ -8,6 +8,7 @@
 
 import { normalizeBookRecord } from "../catalog-normalize"
 import type { BookRecord, CatalogFile } from "../catalog"
+import { getNodeEdgeHooks } from "./node-hooks"
 import { isWorkerdRuntime, type CloudflareEnv } from "./types"
 
 export interface LoadedCatalog {
@@ -97,11 +98,11 @@ export async function loadEdgeCatalog(
     }
   }
 
-  // 3. Node.js 运行时本地磁盘 data/catalog.json（本地开发与 standalone 模式）
-  if (!isWorkerdRuntime()) {
+  // 3. Node.js 运行时本地磁盘 data/catalog.json（通过 node-edge-bridge 注入，不污染边缘打包）
+  const nodeHooks = !isWorkerdRuntime() ? getNodeEdgeHooks() : null
+  if (nodeHooks) {
     try {
-      const { getCatalog } = await import("../catalog")
-      const nodeCat = await getCatalog()
+      const nodeCat = await nodeHooks.getCatalog()
       if (nodeCat.books.length > 0) {
         const byId = new Map<string, BookRecord>()
         for (const b of nodeCat.books) byId.set(b.id, b)

@@ -1,3 +1,4 @@
+import "@/lib/node-edge-bridge"
 import { handleSearch } from "@/lib/edge/routes"
 
 export const dynamic = "force-dynamic"

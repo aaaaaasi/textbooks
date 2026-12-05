@@ -1,3 +1,4 @@
+import "@/lib/node-edge-bridge"
 import { handleCover } from "@/lib/edge/routes"
 
 export const dynamic = "force-dynamic"
