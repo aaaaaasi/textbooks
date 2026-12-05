@@ -1,0 +1,30 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // 纯后端 Workers 配置（用于「Cloudflare Pages 前端 + Cloudflare Workers 后端」分离架构）：
+  // - 仅打包 Worker API 与 1 个精简 catalog.json（跳过 Next.js 静态前端构建，数秒完成部署）
+  // - 静态前端、2,596 张封面、168 个中文 CMap 与 pdf.worker 由 Cloudflare Pages 免费无限流量承载
+  // - 默认内置每日定时更新（Cron Triggers），全链路采用 100% 免费的 Cloudflare Edge Cache API + 全球 CDN 缓存（无需 R2、零扣费风险）
+  "name": "textbooks-api",
+  "main": "src/worker.ts",
+  "compatibility_date": "2025-04-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true
+  },
+  "build": {
+    "command": "node scripts/build-cf.mjs --api-only"
+  },
+  "assets": {
+    "directory": ".cf-dist/api-assets",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  },
+  // 每日 UTC 03:00（北京时间 11:00）自动探测上游 data_version.json ETag，有变更则热更新全量目录
+  "triggers": {
+    "crons": ["0 3 * * *"]
+  }
+  // ── 可选免费绑定（Workers Free 计划下 KV 为硬上限限流，永不自动扣费；无需绑定 R2）──
+  // "kv_namespaces": [
+  //   { "binding": "CATALOG_KV", "id": "<YOUR_KV_NAMESPACE_ID>" }
+  // ]
+}

@@ -24,6 +24,7 @@ import { triggerBookDownload } from "@/lib/download-client"
 import { resTypeOf, type ResType } from "@/lib/res-type"
 import type { BookRecord, CatalogFile } from "@/lib/catalog"
 import { cleanBookTitle, normalizeBookRecord, normalizeVolumeLabel, volumeRank } from "@/lib/catalog-normalize"
+import { apiUrl } from "@/lib/api-base"
 import { getCoverSrc, loadStaticCoverSet } from "@/lib/static-covers"
 import {
   gradeOrderOf,
@@ -48,7 +49,7 @@ const prefetchedBookIds = new Set<string>()
 function prefetchBookMeta(id: string) {
   if (prefetchedBookIds.has(id) || prefetchedBookIds.size > 40) return
   prefetchedBookIds.add(id)
-  fetch(`/api/book/${id}`).catch(() => {})
+  fetch(apiUrl(`/api/book/${id}`)).catch(() => {})
 }
 
 function uniqSorted(arr: string[], rank?: (s: string) => number): string[] {
@@ -71,7 +72,7 @@ function Cover({
   const primarySrc = getCoverSrc(id, staticCovers)
   const [fallbackApi, setFallbackApi] = useState(false)
   const [ok, setOk] = useState(true)
-  const src = fallbackApi ? `/api/cover/${id}` : primarySrc
+  const src = fallbackApi ? apiUrl(`/api/cover/${id}`) : primarySrc
 
   if (!ok) {
     return (
@@ -179,7 +180,7 @@ export default function Home() {
   // 并行加载全量目录与静态封面清单（优先 /api/catalog，失败自动回退静态 /catalog.json）
   useEffect(() => {
     let alive = true
-    const catPromise = fetch("/api/catalog").then((r) =>
+    const catPromise = fetch(apiUrl("/api/catalog")).then((r) =>
       r.ok
         ? r.json()
         : fetch("/catalog.json").then((r2) => (r2.ok ? r2.json() : Promise.reject(new Error(`HTTP ${r.status}`)))),

@@ -11,6 +11,7 @@
 //    - 在 Cloudflare Workers 上每块 4MB 仅消耗 1 次上游子请求与 <4MB 内存，可命中边缘缓存。
 // 3. 单块独立重试 + 单流断点续传兜底 + 并发保存防拦截错峰触发。
 
+import { apiUrl } from "./api-base"
 import { useDownloadStore } from "./download-store"
 
 export interface StreamOptions {
@@ -397,7 +398,7 @@ export async function triggerBookDownload(
   try {
     const blobUrl = await streamDownload({
       taskId: id,
-      url: `/api/download/${id}`,
+      url: apiUrl(`/api/download/${id}`),
       suggestedName,
       signal: controller.signal,
       onProgress: (received, total) => useDownloadStore.getState().progress(id, received, total),

@@ -20,6 +20,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { formatSize } from "@/lib/download-client"
 import { useDownloadStore } from "@/lib/download-store"
+import { apiUrl } from "@/lib/api-base"
 import { getCoverSrc } from "@/lib/static-covers"
 import { useLang } from "@/components/textbooks/lang"
 import { labelGrade, labelStage, labelSubject, labelVolume, TYPE_KEY } from "@/lib/i18n"
@@ -70,7 +71,7 @@ export function BookDialog({ id, meta, onClose, onDownload }: Props) {
   useEffect(() => {
     if (!id) return
     let alive = true
-    fetch(`/api/book/${id}`)
+    fetch(apiUrl(`/api/book/${id}`))
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((d: BookDetail) => {
         if (alive) setDetail(d)
@@ -142,7 +143,7 @@ export function BookDialog({ id, meta, onClose, onDownload }: Props) {
                     onError={(e) => {
                       const img = e.currentTarget
                       if (img.src.includes("/covers/")) {
-                        img.src = `/api/cover/${detail.id}`
+                        img.src = apiUrl(`/api/cover/${detail.id}`)
                       } else {
                         setCoverOk(false)
                       }
@@ -233,7 +234,7 @@ export function BookDialog({ id, meta, onClose, onDownload }: Props) {
                     <div className="text-xs font-medium truncate text-primary">{activeAudio.title}</div>
                     <audio
                       key={activeAudio.url}
-                      src={`/api/proxy?url=${encodeURIComponent(activeAudio.url)}`}
+                      src={apiUrl(`/api/proxy?url=${encodeURIComponent(activeAudio.url)}`)}
                       controls
                       autoPlay
                       onEnded={() =>
@@ -275,9 +276,11 @@ export function BookDialog({ id, meta, onClose, onDownload }: Props) {
                             {a.title}
                           </span>
                           <a
-                            href={`/api/proxy?dl=1&name=${encodeURIComponent(
-                              a.title.endsWith(".mp3") ? a.title : `${a.title}.mp3`,
-                            )}&url=${encodeURIComponent(a.url)}`}
+                            href={apiUrl(
+                              `/api/proxy?dl=1&name=${encodeURIComponent(
+                                a.title.endsWith(".mp3") ? a.title : `${a.title}.mp3`,
+                              )}&url=${encodeURIComponent(a.url)}`,
+                            )}
                             className="shrink-0 inline-flex h-7 w-7 items-center justify-center rounded-md hover:bg-muted"
                             aria-label={`${t("downloadAudio")}: ${a.title}`}
                             title={t("downloadAudio")}

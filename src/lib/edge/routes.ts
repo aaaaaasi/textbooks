@@ -23,6 +23,7 @@ import {
 import { resTypeOf, type BookRecord } from "../catalog"
 import {
   CORS_HEADERS,
+  getEdgeCache,
   matchEdgeCache,
   matchesIfNoneMatch,
   parseByteRange,
@@ -163,7 +164,11 @@ export async function handleCatalog(
 // 3. GET /api/search — 开放边缘搜索 API
 // ============================================================================
 
-export async function handleSearch(req: Request, env?: CloudflareEnv): Promise<Response> {
+export async function handleSearch(
+  req: Request,
+  env?: CloudflareEnv,
+  ctx?: ExecutionContextLike,
+): Promise<Response> {
   const t0 = Date.now()
   const url = new URL(req.url)
   const q = url.searchParams.get("q") ?? ""
@@ -193,6 +198,16 @@ export async function handleSearch(req: Request, env?: CloudflareEnv): Promise<R
     })
   }
 
+  const searchCacheKey = `${loaded.etag}/${q}|${stage}|${type}|${subject}|${grade}|${volume}|${version}|${revisedOnly ? 1 : 0}|${limit}|${offset}`
+  if (req.method === "GET") {
+    const edgeHit = await matchEdgeCache("search", searchCacheKey)
+    if (edgeHit) {
+      const h = withCors(edgeHit.headers)
+      h.set("X-Cache-Source", "edge-cache")
+      return new Response(edgeHit.body, { status: 200, headers: h })
+    }
+  }
+
   const result = searchBooks(loaded.catalog.books, q, {
     stage,
     type,
@@ -203,7 +218,7 @@ export async function handleSearch(req: Request, env?: CloudflareEnv): Promise<R
     revisedOnly,
   })
 
-  return jsonResponse(
+  const res = jsonResponse(
     {
       total: result.items.length,
       offset,
@@ -217,8 +232,11 @@ export async function handleSearch(req: Request, env?: CloudflareEnv): Promise<R
     {
       ETag: searchEtag,
       "Cache-Control": "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400",
+      "X-Cache-Source": "computed",
     },
   )
+  putEdgeCache(ctx, "search", searchCacheKey, res)
+  return res
 }
 
 // ============================================================================
@@ -627,18 +645,43 @@ function pdfBaseHeaders(
   }
 }
 
-/** 跨 Isolate 共享的 PDF 解析结果查询（Isolate 内存 + 可选 KV 缓存，老版缓存 30 天） */
+/** 跨 Isolate 共享的 PDF 解析结果查询（免费 Edge Cache + 可选 KV 缓存，老版缓存 30 天） */
 async function resolvePdfEdge(
   id: string,
   env?: CloudflareEnv,
   ctx?: ExecutionContextLike,
   legacy = false,
 ): Promise<PdfResolve | null> {
+  const edgeHit = await matchEdgeCache("pdf-resolve", id)
+  if (edgeHit) {
+    try {
+      const parsed = (await edgeHit.json()) as PdfResolve
+      if (parsed && Array.isArray(parsed.urls) && parsed.urls.length > 0) {
+        return parsed
+      }
+    } catch {
+      // 忽略损坏缓存
+    }
+  }
+
   const kvKey = `pdf-resolve:v1:${id}`
   if (env?.CATALOG_KV) {
     try {
       const kvHit = await env.CATALOG_KV.get<PdfResolve>(kvKey, "json")
       if (kvHit && Array.isArray(kvHit.urls) && kvHit.urls.length > 0) {
+        const ttl = legacy ? 2592000 : 604800
+        putEdgeCache(
+          ctx,
+          "pdf-resolve",
+          id,
+          new Response(JSON.stringify(kvHit), {
+            status: 200,
+            headers: {
+              "Content-Type": "application/json; charset=utf-8",
+              "Cache-Control": `public, max-age=${ttl}`,
+            },
+          }),
+        )
         return kvHit
       }
     } catch {
@@ -647,13 +690,29 @@ async function resolvePdfEdge(
   }
 
   const resolved = await resolvePdf(id)
-  if (resolved && env?.CATALOG_KV) {
-    safeWaitUntil(
+  if (resolved) {
+    const ttl = legacy ? 2592000 : 604800
+    const serialized = JSON.stringify(resolved)
+    putEdgeCache(
       ctx,
-      env.CATALOG_KV.put(kvKey, JSON.stringify(resolved), {
-        expirationTtl: legacy ? 2592000 : 604800,
+      "pdf-resolve",
+      id,
+      new Response(serialized, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": `public, max-age=${ttl}`,
+        },
       }),
     )
+    if (env?.CATALOG_KV) {
+      safeWaitUntil(
+        ctx,
+        env.CATALOG_KV.put(kvKey, serialized, {
+          expirationTtl: ttl,
+        }),
+      )
+    }
   }
   return resolved
 }
@@ -983,7 +1042,17 @@ export async function handleDownload(
     }
   }
 
-  // ⑤ Cloudflare Workers 零缓冲单流透传（仅消耗 1 个 subrequest、<1MB 流式内存，永不触发 50 子请求或 128MB 限制）
+  // ⑤ Cloudflare Workers 零扣费边缘缓存 + 零缓冲单流透传（免费 Edge Cache API + 全球 CDN 缓存，无需 R2）
+  if (!rangeHeader && req.method === "GET") {
+    const edgeFullHit = await matchEdgeCache("pdf-full", id)
+    if (edgeFullHit) {
+      const h = withCors(edgeFullHit.headers)
+      h.set("Content-Disposition", base["Content-Disposition"])
+      h.set("X-Cache-Source", "edge-cache")
+      return new Response(edgeFullHit.body, { status: 200, headers: h })
+    }
+  }
+
   for (const url of pdf.urls) {
     try {
       const reqHeaders = await buildUpstreamHeaders(
@@ -992,9 +1061,15 @@ export async function handleDownload(
         creds,
         rangeHeader ? { Range: rangeHeader } : undefined,
       )
+      const baseInit: RequestInit = { headers: reqHeaders }
+      // 非 Range 整本拉取启用 Cloudflare 免费全球/分层 CDN 缓存（老版 1 年 / 修订版 30 天）
+      const fetchInit = rangeHeader
+        ? { ...baseInit, cache: "no-store" as RequestCache }
+        : withCfCacheInit(baseInit, legacy ? 31536000 : 2592000)
+
       const upstream = await fetchWithHeaderTimeout(
         url,
-        { headers: reqHeaders, cache: "no-store" },
+        fetchInit,
         HEADER_TIMEOUT_MS,
         signal,
       )
@@ -1017,6 +1092,18 @@ export async function handleDownload(
 
       let clientBody: ReadableStream<Uint8Array> = upstream.body
       const contentLenNum = Number(len ?? 0)
+      const MAX_EDGE_FULL_PDF_BYTES = 64 * 1024 * 1024 // <= 64MB 流式写入免费 Cloudflare Edge Cache
+      if (
+        getEdgeCache() &&
+        status === 200 &&
+        !rangeHeader &&
+        contentLenNum > 0 &&
+        contentLenNum <= MAX_EDGE_FULL_PDF_BYTES
+      ) {
+        const [b1, b2] = clientBody.tee()
+        clientBody = b1
+        putEdgeCache(ctx, "pdf-full", id, new Response(b2, { status: 200, headers: new Headers(headers) }))
+      }
       if (
         status === 200 &&
         !rangeHeader &&
@@ -1024,7 +1111,7 @@ export async function handleDownload(
         contentLenNum > 0 &&
         contentLenNum <= 95 * 1024 * 1024
       ) {
-        const [b1, b2] = upstream.body.tee()
+        const [b1, b2] = clientBody.tee()
         clientBody = b1
         safeWaitUntil(
           ctx,
@@ -1048,7 +1135,7 @@ export async function handleDownload(
 }
 
 // ============================================================================
-// 7. GET / HEAD /api/proxy — 白名单 CDN 代理（支持 Range 音频拖拽、镜像健康排序与强缓存）
+// 7. GET / HEAD /api/proxy — 白名单 CDN 代理（支持 Range 音频拖拽、镜像健康排序与免费强缓存）
 // ============================================================================
 
 export async function handleProxy(
@@ -1067,12 +1154,30 @@ export async function handleProxy(
   const rangeHeader = req.headers.get("range")
   const creds = getAuthCreds(env)
 
-  if (!rangeHeader && !dl && req.method === "GET") {
+  const attachmentDisposition = dl
+    ? (() => {
+        const cleaned =
+          safeFilename(name.replace(/\.mp3$/i, "")) + (name.toLowerCase().endsWith(".mp3") ? ".mp3" : "")
+        return `attachment; filename="resource"; filename*=UTF-8''${encodeURIComponent(cleaned || name)}`
+      })()
+    : null
+
+  // 免费 Edge Cache 命中（整文件播放与 dl=1 下载共用同一份音频缓存；小分片 Range 亦命中）
+  if (!rangeHeader && req.method === "GET") {
     const edgeHit = await matchEdgeCache("proxy", target)
     if (edgeHit) {
       const h = withCors(edgeHit.headers)
+      if (attachmentDisposition) h.set("Content-Disposition", attachmentDisposition)
+      else h.delete("Content-Disposition")
       h.set("X-Cache-Source", "edge-cache")
       return new Response(edgeHit.body, { status: 200, headers: h })
+    }
+  } else if (rangeHeader && req.method === "GET") {
+    const rangeHit = await matchEdgeCache("proxy-range", `${target}|${rangeHeader}`)
+    if (rangeHit) {
+      const h = withCors(rangeHit.headers)
+      h.set("X-Cache-Source", "edge-range-cache")
+      return new Response(rangeHit.body, { status: 206, headers: h })
     }
   }
 
@@ -1086,7 +1191,7 @@ export async function handleProxy(
         rangeHeader ? { Range: rangeHeader } : undefined,
       )
       const baseInit: RequestInit = { method, headers: reqHeaders }
-      // 非 Range 请求启用 Cloudflare 边缘长效缓存（音频/幻灯片图片均为内容寻址不可变资源）
+      // 非 Range 请求启用 Cloudflare 免费全球/分层边缘缓存（音频/幻灯片图片均为内容寻址不可变资源）
       const fetchInit = rangeHeader
         ? { ...baseInit, cache: "no-store" as RequestCache }
         : withCfCacheInit(baseInit, 2592000)
@@ -1116,18 +1221,22 @@ export async function handleProxy(
       if (len) headers.set("Content-Length", len)
       const cr = upstream.headers.get("content-range")
       if (cr) headers.set("Content-Range", cr)
-      if (dl) {
-        const cleaned = safeFilename(name.replace(/\.mp3$/i, "")) + (name.toLowerCase().endsWith(".mp3") ? ".mp3" : "")
-        headers.set(
-          "Content-Disposition",
-          `attachment; filename="resource"; filename*=UTF-8''${encodeURIComponent(cleaned || name)}`,
-        )
+      if (attachmentDisposition) {
+        headers.set("Content-Disposition", attachmentDisposition)
       }
 
       const out = new Response(req.method === "HEAD" ? null : upstream.body, { status, headers })
       const byteLen = Number(len ?? 0)
-      if (status === 200 && !rangeHeader && !dl && req.method === "GET" && byteLen > 0 && byteLen <= MAX_EDGE_CACHE_CHUNK_BYTES) {
+      if (status === 200 && !rangeHeader && req.method === "GET" && byteLen > 0 && byteLen <= MAX_EDGE_CACHE_CHUNK_BYTES) {
         putEdgeCache(ctx, "proxy", target, out)
+      } else if (
+        status === 206 &&
+        rangeHeader &&
+        req.method === "GET" &&
+        byteLen > 0 &&
+        byteLen <= MAX_EDGE_CACHE_CHUNK_BYTES
+      ) {
+        putEdgeCache(ctx, "proxy-range", `${target}|${rangeHeader}`, out)
       }
       return out
     } catch {

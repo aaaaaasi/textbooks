@@ -9,6 +9,7 @@
     "cf:build": "node scripts/build-cf.mjs",
     "cf:dev": "wrangler dev",
     "cf:deploy": "wrangler deploy",
+    "cf:api:deploy": "wrangler deploy -c wrangler.api.jsonc",
     "cf:pages:deploy": "node scripts/build-cf.mjs && wrangler pages deploy .cf-dist/assets --project-name textbooks",
     "test": "node --experimental-strip-types --import ./tests/ts-loader.mjs --test tests/*.test.ts",
     "start": "NODE_ENV=production node .next/standalone/server.js 2>&1 | tee server.log",

@@ -20,13 +20,9 @@
   "triggers": {
     "crons": ["0 3 * * *"]
   }
-  // ── 可选持久化绑定（可在 Cloudflare 控制台绑定，也可取消下方注释写入配置）──
-  // 1) Workers KV：持久化 Cron 热更新的全量目录 + 跨边缘节点缓存详情/章节解析结果
+  // ── 零扣费缓存说明：默认已全链路启用 100% 免费的 Cloudflare Edge Cache API + 全球 CDN 缓存 + Static Assets ──
+  // 无需绑定 R2（R2 需绑卡且超 10GB 免费额会自动扣费）；若需每日 Cron 热更新目录持久化，仅需绑定免费版 Workers KV（硬上限限流，永不扣费）：
   // "kv_namespaces": [
   //   { "binding": "CATALOG_KV", "id": "<YOUR_KV_NAMESPACE_ID>" }
-  // ],
-  // 2) Cloudflare R2：持久化新抓取的封面与高频 PDF，支持零回源 HTTP 206 Range 读取
-  // "r2_buckets": [
-  //   { "binding": "CACHE_BUCKET", "bucket_name": "textbooks-cache" }
   // ]
 }

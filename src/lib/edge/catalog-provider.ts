@@ -117,12 +117,13 @@ export async function loadEdgeCatalog(
     }
   }
 
-  // 4. Pages Functions 无 ASSETS 绑定时的同源回退
-  if (reqUrl) {
+  // 4. 前后端分离或 Pages Functions 无 ASSETS 绑定时的远端/同源回退
+  const originBase = env?.CATALOG_ORIGIN?.trim() || reqUrl
+  if (originBase) {
     try {
-      const originUrl = new URL("/catalog.json", reqUrl)
+      const originUrl = new URL("/catalog.json", originBase)
       if (!originUrl.pathname.startsWith("/api/")) {
-        const res = await fetch(originUrl.toString(), { cf: { cacheTtl: 600 } } as RequestInit)
+        const res = await fetch(originUrl.toString(), { cf: { cacheTtl: 600, cacheEverything: true } } as RequestInit)
         if (res.ok) {
           const parsed = (await res.json()) as CatalogFile
           if (parsed && Array.isArray(parsed.books)) {

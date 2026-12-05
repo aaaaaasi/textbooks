@@ -36,6 +36,7 @@ import type { PDFDocumentProxy } from "pdfjs-dist"
 import { DownloadTray } from "@/components/textbooks/download-tray"
 import { LangToggle, useLang } from "@/components/textbooks/lang"
 import { ThemeToggle } from "@/components/textbooks/theme-toggle"
+import { apiUrl } from "@/lib/api-base"
 import { triggerBookDownload } from "@/lib/download-client"
 
 interface BookChapterItem {
@@ -179,7 +180,7 @@ export function PreviewClient({ params }: { params: Promise<{ id: string }> }) {
   useEffect(() => {
     if (!id) return
     let alive = true
-    fetch(`/api/book/${id}`)
+    fetch(apiUrl(`/api/book/${id}`))
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((d: BookDetail) => {
         if (!alive) return
@@ -236,7 +237,7 @@ export function PreviewClient({ params }: { params: Promise<{ id: string }> }) {
         const pdfjs = await import("pdfjs-dist")
         pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs"
         const task = pdfjs.getDocument({
-          url: `/api/download/${id}?inline=1`,
+          url: apiUrl(`/api/download/${id}?inline=1`),
           rangeChunkSize: 524288,
           cMapUrl: "/cmaps/",
           cMapPacked: true,
@@ -481,7 +482,7 @@ export function PreviewClient({ params }: { params: Promise<{ id: string }> }) {
           {mode === "pdf" &&
             (native ? (
               <a
-                href={`/api/download/${id ?? ""}?inline=1`}
+                href={apiUrl(`/api/download/${id ?? ""}?inline=1`)}
                 target="_blank"
                 rel="noreferrer"
                 className="hidden sm:inline-flex h-8 items-center rounded-md border px-2.5 text-[13px] text-muted-foreground hover:bg-muted transition-colors"
@@ -699,7 +700,7 @@ export function PreviewClient({ params }: { params: Promise<{ id: string }> }) {
                 <div className="text-[11px] font-medium truncate text-primary">{activeAudio.title}</div>
                 <audio
                   key={activeAudio.url}
-                  src={`/api/proxy?url=${encodeURIComponent(activeAudio.url)}`}
+                  src={apiUrl(`/api/proxy?url=${encodeURIComponent(activeAudio.url)}`)}
                   controls
                   autoPlay
                   onEnded={() =>
@@ -746,7 +747,7 @@ export function PreviewClient({ params }: { params: Promise<{ id: string }> }) {
           id && (
             <iframe
               key={id}
-              src={`/api/download/${id}?inline=1`}
+              src={apiUrl(`/api/download/${id}?inline=1`)}
               title={t("nativeFrameTitle")}
               className="flex-1 w-full bg-background"
             />
@@ -894,7 +895,7 @@ function SlideImg({
       ? `https://r1-ndr.ykt.cbern.com.cn/${base}/${n}.jpg`
       : step === 1
         ? `https://r2-ndr.ykt.cbern.com.cn/${base}/${n}.jpg`
-        : `/api/proxy?url=${encodeURIComponent(`https://r1-ndr.ykt.cbern.com.cn/${base}/${n}.jpg`)}`
+        : apiUrl(`/api/proxy?url=${encodeURIComponent(`https://r1-ndr.ykt.cbern.com.cn/${base}/${n}.jpg`)}`)
 
   if (step >= 3) return null
 

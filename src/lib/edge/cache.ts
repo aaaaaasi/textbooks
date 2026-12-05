@@ -85,7 +85,7 @@ export const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
   "Access-Control-Allow-Headers": "Range, If-None-Match, Content-Type, Authorization",
   "Access-Control-Expose-Headers":
-    "Content-Length, Content-Range, Accept-Ranges, ETag, Content-Disposition, X-Cache-Source",
+    "Content-Length, Content-Range, Accept-Ranges, ETag, Content-Disposition, X-Cache-Source, X-Edition-Cache",
 }
 
 /** 解析 HTTP Range 请求头（如 "bytes=0-1023" 或 "bytes=-512" 或 "bytes=1024-"） */

@@ -266,3 +266,26 @@ Stage Summary:
 - 全部功能、性能、上游同步与 Cloudflare 正式账号 Git 自动部署配置已就绪并通过类型检查、Lint、单元测试（12/12）与全量 Cloudflare 静态资产构建验证。
 - 仓库可直接绑定 Cloudflare Pages 或 Cloudflare Workers Builds 实现推送即部署。
 
+---
+Task ID: 13
+Agent: Antigravity
+Task: 支持 Pages 前端 + Workers 后端分离架构、彻底去 R2 化改用 100% 免费 Cloudflare 边缘缓存体系并并行运行全量目录更新
+
+Work Log:
+1. 并行执行一次全量上游目录同步（`bun run update-catalog`）：真实拉取国家中小学智慧教育平台 `tch_material_tag.json`（188 个标签节点）与 `data_version.json` 指向的 4 个全量分片 JSON（耗时 7.5s，分片失败 0），核验全量 3,565 条记录（学生教材 2,584 / 教师用书 305 / 课件指南 353 / 专题课 323，2022 修订版 1,817）已处于最新状态。
+2. 原生支持「Cloudflare Pages 前端 + Cloudflare Workers 后端」分离部署架构：
+   - 新增 `src/lib/api-base.ts`（`NEXT_PUBLIC_API_BASE` + `apiUrl()`）并全量接入首页、详情弹窗、预览器、并发下载客户端与封面回退路径；默认留空保持同域行为不变，设置外部 Workers 后端域名时零改动切换前后端分离。
+   - 新增 `wrangler.api.jsonc` 纯后端 Worker 配置与 `scripts/build-cf.mjs --api-only` 极速打包模式（跳过 Next.js 前端构建，仅打包 1 个精简 `catalog.json` + Worker API + 每日 Cron `0 3 * * *`）；在 `package.json` 新增 `cf:api:deploy`。
+   - `scripts/build-cf.mjs` 在检测到 `NEXT_PUBLIC_API_BASE` 时自动调整 `_headers` Early Hints 预加载与 `_routes.json`（Pages Functions 仅兜底 `/preview/*`，绝不拦截 `/api/*`）；`catalog-provider.ts` 支持可选 `CATALOG_ORIGIN` 远端回退，`CORS_HEADERS` 暴露 `X-Edition-Cache`。
+3. 彻底去 R2 化，全链路升级为 100% 免费、零超额扣费风险的 Cloudflare 边缘缓存架构：
+   - 移除 `wrangler.jsonc` 与 `README.md` 中的 R2 推荐，明确标注 R2 需绑卡且超 10GB 自动计费风险，以及 Workers Free 计划下 KV 为硬上限永不扣费的特性。
+   - 强化 `src/lib/edge/routes.ts` 免费 `caches.default`（Cloudflare Cache API）+ `cf.cacheEverything`（全球/分层 CDN 缓存）覆盖面：
+     * `/api/search` 命中/写入 `caches.default`（按参数 + 目录 ETag 缓存）；
+     * `resolvePdfEdge` 无 KV 时也自动缓存解析结果至 `caches.default`（老版 30 天 / 修订版 7 天）；
+     * `/api/download/:id` 非 Range 整本 PDF 增加 `caches.default` (`pdf-full` ≤64MB，仅在 workerd 边缘缓存可用时流式 `tee()`) 与 `cf.cacheEverything` 免费 CDN 缓存（老版 1 年 / 修订版 30 天）；
+     * `/api/proxy` 让 `dl=1` 下载与播放共享 `caches.default` 音频缓存，并对 `<=8MB` 音频 Range 拖拽分片启用 `proxy-range` 免费边缘缓存。
+
+Stage Summary:
+- 现已完整支持「Workers 一体化」「Pages 前端 + Workers 后端分离」「纯 Pages」三种零扣费自动部署形态，并通过 `tsc` / `eslint` / 单元测试 / `cf:build` / `wrangler deploy --dry-run`（主配置与纯后端配置双验）验证。
+
+

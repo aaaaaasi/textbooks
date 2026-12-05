@@ -13,6 +13,21 @@ const ROOT = process.cwd()
 const STASH_DIR = path.join(ROOT, ".cf-stash")
 const OUT_DIR = path.join(ROOT, "out")
 const DIST_ASSETS = path.join(ROOT, ".cf-dist", "assets")
+const API_ASSETS = path.join(ROOT, ".cf-dist", "api-assets")
+
+if (process.argv.includes("--api-only")) {
+  const t0 = Date.now()
+  fs.rmSync(API_ASSETS, { recursive: true, force: true })
+  fs.mkdirSync(API_ASSETS, { recursive: true })
+  const catalogSrc = path.join(ROOT, "data", "catalog.json")
+  if (fs.existsSync(catalogSrc)) {
+    const parsed = JSON.parse(fs.readFileSync(catalogSrc, "utf8"))
+    fs.writeFileSync(path.join(API_ASSETS, "catalog.json"), JSON.stringify(parsed), "utf8")
+  }
+  const elapsed = ((Date.now() - t0) / 1000).toFixed(2)
+  console.log(`✅ [cf-build --api-only] Ready in ${elapsed}s → .cf-dist/api-assets (catalog.json only)`)
+  process.exit(0)
+}
 
 const STASH_TARGETS = [
   { src: path.join(ROOT, "src", "app", "api"), bak: path.join(STASH_DIR, "api") },
@@ -188,13 +203,15 @@ if (maxCovers > 0 && fs.existsSync(coversSrc)) {
 }
 
 // 写入 Cloudflare _headers（防 Referer 热链 403 + 全站静态资源强缓存 + Early Hints 预加载）
+const externalApiBase = (process.env.NEXT_PUBLIC_API_BASE ?? "").trim().replace(/\/+$/, "")
+const catalogPreloadHref = externalApiBase ? `${externalApiBase}/api/catalog` : "/api/catalog"
 const headersContent = `/*
   Referrer-Policy: no-referrer
   X-Content-Type-Options: nosniff
 
 /
   Cache-Control: public, max-age=300, s-maxage=3600, stale-while-revalidate=86400
-  Link: </api/catalog>; rel=preload; as=fetch; crossorigin=anonymous
+  Link: <${catalogPreloadHref}>; rel=preload; as=fetch; crossorigin=anonymous
 
 /index.html
   Cache-Control: public, max-age=300, s-maxage=3600, stale-while-revalidate=86400
@@ -232,10 +249,12 @@ fs.writeFileSync(path.join(DIST_ASSETS, "_headers"), headersContent, "utf8")
 const redirectsContent = `/preview/:id /preview/_shell/index.html 200\n`
 fs.writeFileSync(path.join(DIST_ASSETS, "_redirects"), redirectsContent, "utf8")
 
-// 写入 Cloudflare Pages Functions 路由控制表（静态资源直走边缘 CDN，仅 /api/* 与动态预览触发函数）
+// 写入 Cloudflare Pages Functions 路由控制表：
+// - 若设置了 NEXT_PUBLIC_API_BASE（前后端分离：Pages 仅做静态前端 + Workers 做后端），Pages Functions 仅兜底 /preview/*，绝不拦截 /api/*
+// - 否则默认 /api/* 与 /preview/* 由 Pages Functions 处理，其余静态资源直走边缘 CDN
 const routesJson = {
   version: 1,
-  include: ["/api/*", "/preview/*"],
+  include: externalApiBase ? ["/preview/*"] : ["/api/*", "/preview/*"],
   exclude: ["/preview/_shell/*", "/_next/*", "/cmaps/*", "/covers/*"],
 }
 fs.writeFileSync(path.join(DIST_ASSETS, "_routes.json"), JSON.stringify(routesJson, null, 2), "utf8")

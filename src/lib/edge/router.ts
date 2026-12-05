@@ -42,7 +42,7 @@ export async function handleEdgeApiRequest(
     return handleCatalog(req, env, ctx)
   }
   if (pathname === "/api/search") {
-    return handleSearch(req, env)
+    return handleSearch(req, env, ctx)
   }
   if (pathname === "/api/proxy") {
     return handleProxy(req, env, ctx)

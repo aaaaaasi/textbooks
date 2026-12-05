@@ -40,66 +40,81 @@
 - **边缘定时自动更新**：Node.js 端内置 `src/lib/scheduler.ts`（启动 30s 首次检查 + 每日 ETag 探测），Cloudflare Workers 端默认开启每日 Cron Triggers（`0 3 * * *`，UTC 03:00）轻量探测 `data_version.json` ETag 变更并热更新到 `CATALOG_KV`
 - **中英双语 + 课本纸明暗主题**：全站 UI 一键切换中文/English 与浅色/深色/跟随系统主题
 
-## ☁️ Cloudflare 自动部署（推荐）
+## ☁️ Cloudflare 自动部署（推荐，零扣费架构）
 
 环境要求：Node.js ≥ 22（或 Bun ≥ 1.1），Wrangler ≥ 4.102.0（已内置于 `devDependencies`）。
 
-本仓库同时支持 **Cloudflare Pages** 与 **Cloudflare Workers Builds** 两种 GitHub 自动部署方式：
+本仓库原生支持以下 **三种** Cloudflare GitHub 自动部署形态，按需任选其一：
 
-### 方式一：Cloudflare Pages（Git 仓库自动部署）
+### 方式一：Cloudflare Workers Builds 一体化（最简推荐，含每日 Cron 自动更新）
 
-在 Cloudflare Dashboard → **Workers & Pages** → **Create** → **Pages** → **Connect to Git** 选择本仓库后，按以下配置填写：
+只需建 **1 个**项目，同时承载静态前端（免费无限流量）+ 边缘 API + 每日定时目录更新：
+路径：Cloudflare Dashboard → **Workers & Pages** → **Create** → **Import a repository**
+
+| 配置项 | 填写值 | 说明 |
+| --- | --- | --- |
+| **项目/Worker 名称** | `textbooks` | 与 `wrangler.jsonc` 中的 `"name": "textbooks"` 一致 |
+| **构建命令 (Build command)** | **留空** | `wrangler.jsonc` 已内置 `build.command = "node scripts/build-cf.mjs"`，留空避免构建两遍 |
+| **部署命令 (Deploy command)** | `npx wrangler deploy` | 默认值；自动构建并上传 Worker + 2,808 静态资产 + 每日 Cron |
+| **根目录（高级）路径** | `/`（或留空） | 仓库根目录 |
+
+### 方式二：Cloudflare Pages 前端 + Cloudflare Workers 后端（前后端分离，双优势兼得）
+
+静态前端与 2,596 张封面由 **Pages** 免费无限流量承载，动态 API 与每日 Cron 定时更新由独立轻量 **Workers 后端**（`wrangler.api.jsonc`，跳过 Next.js 构建，数秒部署）承载：
+
+**① 先部署后端 Worker**（Dashboard → **Workers & Pages** → **Create** → **Import a repository**）：
+
+| 配置项 | 填写值 | 说明 |
+| --- | --- | --- |
+| **项目/Worker 名称** | `textbooks-api` | 与 `wrangler.api.jsonc` 中的 `"name": "textbooks-api"` 一致 |
+| **构建命令 (Build command)** | **留空** | `wrangler.api.jsonc` 内置 `--api-only` 仅打包 1 个 `catalog.json` |
+| **部署命令 (Deploy command)** | `npx wrangler deploy -c wrangler.api.jsonc` | 仅部署纯后端 API + 每日 Cron（`0 3 * * *`） |
+| **根目录（高级）路径** | `/`（或留空） | 仓库根目录 |
+
+**② 再部署前端 Pages**（Dashboard → **Workers & Pages** → **Create** → **Pages** → **Connect to Git**）：
 
 | 配置项 | 填写值 | 说明 |
 | --- | --- | --- |
 | **框架预设 (Framework preset)** | `None`（无） | **切勿选择 Next.js**，本项目使用自定义静态导出脚本 |
-| **构建命令 (Build command)** | `npm run cf:build` | 自动静态导出前端、压缩目录并打包全量 2,596 张封面 |
-| **构建输出目录 (Build output directory)** | `.cf-dist/assets` | 包含 `_headers`、`_redirects`、`_routes.json` 与全量静态资产 |
-| **根目录（高级）路径 (Root directory)** | `/`（或留空） | 仓库根目录；Pages 会自动识别根目录下的 `functions/` 作为边缘 API |
-| **环境变量（可选）** | `NODE_VERSION` = `22` | 若默认构建镜像 Node 版本偏低，可显式指定 `22` |
+| **构建命令 (Build command)** | `npm run cf:build` | 静态导出前端 + 打包全量 2,596 张封面 |
+| **构建输出目录 (Build output directory)** | `.cf-dist/assets` | 静态资产目录（设置下方环境变量后自动屏蔽 Pages `/api/*` 函数） |
+| **根目录（高级）路径** | `/`（或留空） | 仓库根目录 |
+| **环境变量（关键）** | `NEXT_PUBLIC_API_BASE` = `https://你的后端域名` | 填入步骤 ① 获得的 `https://textbooks-api.xxx.workers.dev` 或自定义 API 域名（若绑定同域 Worker Route `yourdomain.com/api/*` 则留空即可） |
 
-> **说明**：Cloudflare Pages 会在日志中跳过 Workers 专用的 `wrangler.jsonc` 并直接使用控制台配置与 `functions/` 目录。由于 Pages 平台本身不支持 Cron Triggers，若希望每日自动同步上游目录更新，建议使用下方 **方式二（Workers Builds）**，或用外部定时任务调用 `POST /api/admin/sync`。
+### 方式三：纯 Cloudflare Pages（Pages + Pages Functions）
 
-### 方式二：Cloudflare Workers Builds（Git 仓库自动部署，推荐，含每日定时更新）
+同上方式二步骤 ②，**不设置** `NEXT_PUBLIC_API_BASE` 环境变量即可直接由仓库根目录 `functions/` 处理 `/api/*`（注：Pages 不支持 Cron Triggers，如需每日自动更新请选择方式一或方式二）。
 
-在 Cloudflare Dashboard → **Workers & Pages** → **Create** → **Import a repository** 选择本仓库后，按以下配置填写：
+### 可选免费绑定与密钥（零绑定也可直接运行，永不扣费）
 
-| 配置项 | 填写值 | 说明 |
-| --- | --- | --- |
-| **项目/Worker 名称** | `textbooks` | 与 `wrangler.jsonc` 中的 `"name": "textbooks"` 保持一致 |
-| **构建命令 (Build command)** | **留空** | `wrangler.jsonc` 已内置 `build.command = "node scripts/build-cf.mjs"`，留空可避免构建两遍 |
-| **部署命令 (Deploy command)** | `npx wrangler deploy` | 默认值；部署时会自动运行 `build-cf.mjs` 并上传 Static Assets + Worker + Cron |
-| **根目录（高级）路径 (Root directory)** | `/`（或留空） | 仓库根目录 |
+> ⚠️ **为什么不推荐开启 R2？** Cloudflare R2 虽有 10 GB/月免费额度，但**必须绑卡且无硬上限，超额会自动按量扣费**。本项目已将全链路缓存全面升级为 **100% 免费、绝不扣费** 的 **Cloudflare Edge Cache API（`caches.default`）+ Cloudflare 全球/分层 CDN 缓存（`cf.cacheEverything`）+ Static Assets**，**完全不需要开启 R2**！
 
-### 可选持久化绑定与密钥（零绑定也可直接运行）
-
-在 Cloudflare 控制台（Settings → Bindings / Variables and Secrets）添加，或在 `wrangler.jsonc` 中取消注释配置：
-
-- `CATALOG_KV`（Workers KV）：配合每日 Cron（`0 3 * * *`）持久化热更新后的全量目录，并跨全球边缘节点共享教材详情/章节解析缓存
-- `CACHE_BUCKET`（Cloudflare R2）：持久化新抓取的封面与高频 PDF，支持零回源 HTTP 206 Range 读取
-- `ADMIN_TOKEN`（Secret）：启用 `POST /api/admin/sync`（请求头 `Authorization: Bearer <ADMIN_TOKEN>`）手动触发目录同步
-- `SMARTEDU_AUTH_JSON`（可选 Secret）：粘贴包含 `access_token`、`mac_key`、`diff` 的 JSON，自动为私有 CDN 启用官网同款 HMAC-SHA256 `X-ND-AUTH` 签名
+- **`CATALOG_KV`（可选，Workers Free 计划硬上限永不扣费）**：超过免费日配额（10 万次读 / 1,000 次写 / 1 GB）只会暂停写入并于次日重置、**绝不自动扣费**，且代码自动回退 Static Assets + Edge Cache。仅用于持久化每日 Cron 热更新后的全量目录。
+- **免费提速建议**：给站点绑定任意一个**自定义域名**（接入 Cloudflare Free DNS 即可），并开启控制台 **Caching → Tiered Cache → Smart Tiered Cache Topology（免费）**，即可同时激活 `caches.default` 边缘缓存（单对象最高 512 MB）与跨机房分层 CDN 缓存。
+- `ADMIN_TOKEN`（可选 Secret）：启用 `POST /api/admin/sync`（`Authorization: Bearer <ADMIN_TOKEN>`）手动触发目录同步。
+- `SMARTEDU_AUTH_JSON`（可选 Secret）：粘贴含 `access_token`、`mac_key`、`diff` 的 JSON，为私有 CDN 启用官网同款 HMAC-SHA256 `X-ND-AUTH` 签名。
 
 ### 本地 CLI 调试与手动部署
 
 ```bash
 bun install                 # 或 npm install
 npm run cf:dev              # 本地边缘模拟调试（wrangler dev）
-npm run cf:deploy           # 手动部署到 Cloudflare Workers
+npm run cf:deploy           # 手动一体化部署到 Cloudflare Workers
+npm run cf:api:deploy       # 手动部署纯后端 Workers（wrangler.api.jsonc）
 npm run cf:pages:deploy     # 手动部署到 Cloudflare Pages
 ```
 
-## ⚡ 分级缓存策略
+## ⚡ 零扣费分级缓存策略（无需 R2）
 
-| 资源类型 | 浏览器缓存 (`max-age`) | 边缘 CDN 缓存 (`s-maxage`) | KV / R2 持久化 |
+| 资源类型 | 浏览器缓存 (`max-age`) | Cloudflare 免费边缘/CDN 缓存 | 持久化 / 零扣费说明 |
 | --- | --- | --- | --- |
-| **老版非修订教材 PDF** (`!revised`) | 30 天 (`immutable`) | 1 年 (`immutable`) | Edge Range Cache + 可选 R2 |
-| **2022 课标修订版 PDF** (`revised`) | 7 天 | 30 天 (`stale-while-revalidate`) | Edge Range Cache + 可选 R2 |
-| **老版非修订教材详情** (`/api/book/:id`) | 7 天 | 30 天 | 30 天 KV |
-| **2022 课标修订版详情** (`/api/book/:id`) | 1 小时 | 24 小时 (`stale-while-revalidate`) | 7 天 KV |
-| **预置封面 & 回源封面** (`/covers/*`, `/api/cover/:id`) | 1 年 (`immutable`) | 1 年 (`immutable`) | Static Assets / 可选 R2 |
-| **配套音频 & 课件幻灯片** (`/api/proxy`) | 30 天 (`immutable`) | 1 年 (`immutable`) | Cloudflare Edge Cache |
-| **目录数据** (`/api/catalog`, `/catalog.json`) | 10 分钟 (`ETag` 304) | 1 小时 (`stale-while-revalidate=86400`) | Static Assets + 可选 KV 热更新 |
+| **老版非修订教材 PDF** (`!revised`) | 30 天 (`immutable`) | 1 年 (`immutable`) + `caches.default`（Range 分片 ≤8MB / 整本 ≤64MB） | 100% 免费 Edge Cache + CDN Tiered Cache |
+| **2022 课标修订版 PDF** (`revised`) | 7 天 | 30 天 (`stale-while-revalidate`) + `caches.default` | 100% 免费 Edge Cache + CDN Tiered Cache |
+| **老版非修订教材详情 & PDF 解析** | 7 天 | 30 天（`caches.default` + 可选免费 KV） | 100% 免费 Edge Cache（KV 可选且硬上限不扣费） |
+| **2022 课标修订版详情 & PDF 解析** | 1 小时 | 24 小时 SWR（`caches.default` + 可选免费 KV） | 100% 免费 Edge Cache |
+| **预置封面 & 回源封面** (`/covers/*`, `/api/cover/:id`) | 1 年 (`immutable`) | 1 年 (`immutable`) + `caches.default` | 2,596 张封面直出 Static Assets（免费无限流量） |
+| **配套音频 & 课件幻灯片** (`/api/proxy`) | 30 天 (`immutable`) | 1 年 (`immutable`) + `caches.default`（含 `dl=1` 与 Range 拖拽） | 100% 免费 Edge Cache + CDN 缓存 |
+| **目录与搜索结果** (`/api/catalog`, `/api/search`) | 5–10 分钟 (`ETag` 304) | 1 小时 SWR + `caches.default` | Static Assets + 可选免费 KV 热更新 |
 
 ## 🚀 Node.js 本地开发与自托管
 
