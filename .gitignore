@@ -2,6 +2,10 @@
 node_modules/
 .next/
 out/
+.cf-dist/
+.cf-stash/
+.open-next/
+.wrangler/
 build/
 coverage/
 *.tsbuildinfo
@@ -13,6 +17,12 @@ data/pdfs/
 # ===== AI 助手平台技能包（环境运行时工具，非项目代码，可经平台安装恢复）=====
 /skills/
 
+# ===== 本地运行日志与临时调试产物 =====
+dev.log
+server.log
+tool-results/
+
 # ===== 系统杂项 =====
 .DS_Store
 Thumbs.db
+

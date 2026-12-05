@@ -1,5 +1,7 @@
-import { NextResponse } from "next/server";
+import { handleHealth } from "@/lib/edge/routes"
 
-export async function GET() {
-  return NextResponse.json({ message: "Hello, world!" });
+export const dynamic = "force-dynamic"
+
+export async function GET(req: Request) {
+  return handleHealth(req)
 }

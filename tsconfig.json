@@ -37,6 +37,12 @@
     ".next/dev/types/**/*.ts"
   ],
   "exclude": [
-    "node_modules"
+    "node_modules",
+    ".cf-dist",
+    ".cf-stash",
+    ".open-next",
+    ".wrangler",
+    "out",
+    "examples"
   ]
 }

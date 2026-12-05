@@ -1,21 +1,26 @@
-// 部署调试探针（临时排障用，问题定位后可整体移除）
+// 可选部署诊断探针（默认关闭，仅在显式配置 DEPLOY_PROBE_URL 环境变量时启用）
 //
-// 作用：平台部署失败时拿不到任何日志，这里把「构建完成 / 服务启动 / 运行期崩溃」
-// 三类关键事件无凭据地发往 ntfy.sh 的私有随机主题，用于在无平台日志的情况下
-// 判断部署到底死在哪一环（构建 → 打包上传 → FC 健康检查）。
-//
-// 安全性：只发送时间戳/版本号/错误摘要，不含密钥与用户数据；
-// 4s 超时 + 全程静默失败 + 单进程最多 20 条，绝不影响业务流程。
+// 设计原则（用户至上 & 隐私最小化）：
+// - 默认零外部请求，不向任何第三方服务发送遥测数据；
+// - 仅当运维人员自行配置 DEPLOY_PROBE_URL 时，才上报时间戳/错误摘要，4s 超时静默失败。
 
-const NTFY_URL = "https://ntfy.sh/smartedu-deploy-f53da527"
 const MAX_SENDS = 20
 let sent = 0
 
+function getProbeUrl(): string | undefined {
+  try {
+    return typeof process !== "undefined" ? process.env?.DEPLOY_PROBE_URL : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export function probe(title: string, data: Record<string, unknown> = {}): void {
-  if (sent >= MAX_SENDS) return
+  const url = getProbeUrl()
+  if (!url || sent >= MAX_SENDS) return
   sent += 1
   try {
-    fetch(NTFY_URL, {
+    fetch(url, {
       method: "POST",
       headers: { "X-Title": title.slice(0, 80) },
       body: JSON.stringify({ ...data, at: new Date().toISOString() }),

@@ -1,18 +1,17 @@
-// 部署构建包装器（临时排障用）：
-// 平台部署时执行 bun run build → 这里包裹原 next build 链路，
-// 把构建成败与输出尾部上报到 ntfy.sh 私有主题——在没有平台部署日志时，
-// 用于区分「构建阶段失败」还是「打包上传/FC 启动阶段失败」。
-// 上报 5s 超时、全程静默失败，绝不影响构建结果；退出码与原命令保持一致。
+// 构建包装器（standalone 部署链路）：
+// 执行 next build 并组装 standalone 静态资源；
+// 仅在显式配置 DEPLOY_PROBE_URL 时上报构建状态，默认不产生任何外部网络请求。
 
 import { spawn } from "node:child_process"
 
-const NTFY_URL = "https://ntfy.sh/smartedu-deploy-f53da527"
+const PROBE_URL = process.env.DEPLOY_PROBE_URL || ""
 const CMD =
-  'next build && cp -r .next/static .next/standalone/.next/ && cp -r public .next/standalone/'
+  "next build && cp -r .next/static .next/standalone/.next/ && cp -r public .next/standalone/"
 
 function report(title, body) {
+  if (!PROBE_URL) return
   try {
-    fetch(NTFY_URL, {
+    fetch(PROBE_URL, {
       method: "POST",
       headers: { "X-Title": title },
       body,

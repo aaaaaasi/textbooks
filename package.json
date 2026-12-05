@@ -6,6 +6,11 @@
     "dev": "next dev -p 3000 2>&1 | tee dev.log",
     "postinstall": "mkdir -p public && (cp node_modules/pdfjs-dist/build/pdf.worker.min.mjs public/pdf.worker.min.mjs 2>/dev/null || true)",
     "build": "node scripts/build-report.mjs",
+    "cf:build": "node scripts/build-cf.mjs",
+    "cf:dev": "wrangler dev",
+    "cf:deploy": "wrangler deploy",
+    "cf:pages:deploy": "node scripts/build-cf.mjs && wrangler pages deploy .cf-dist/assets --project-name textbooks",
+    "test": "node --experimental-strip-types --import ./tests/ts-loader.mjs --test tests/*.test.ts",
     "start": "NODE_ENV=production node .next/standalone/server.js 2>&1 | tee server.log",
     "lint": "eslint .",
     "update-catalog": "bun src/lib/catalog-update.ts",
@@ -93,6 +98,7 @@
     "eslint-config-next": "^16.1.1",
     "tailwindcss": "^4",
     "tw-animate-css": "^1.3.5",
-    "typescript": "^5"
+    "typescript": "^5",
+    "wrangler": "^4.102.0"
   }
 }

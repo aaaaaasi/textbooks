@@ -56,7 +56,7 @@ async function saveState(): Promise<void> {
 /** 轻量探测上游版本：只取 ETag / Last-Modified 头 */
 async function fetchUpstreamEtag(): Promise<string | null> {
   try {
-    const res = await fetchJsonRetry(DATA_VERSION_URL, 2, 15_000)
+    const res = await fetchJsonRetry(DATA_VERSION_URL, 2, 15_000, { noStore: true })
     if (!res) return null
     return res.headers.get("etag") ?? res.headers.get("last-modified")
   } catch {

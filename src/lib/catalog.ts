@@ -1,5 +1,6 @@
 import { readFile, stat } from "fs/promises"
 import path from "path"
+import { normalizeBookRecord } from "./catalog-normalize"
 import { resTypeOf, type ResType } from "./res-type"
 
 // 服务端目录模块：重导出客户端安全的类型与工具（book/cover 路由使用）
@@ -33,8 +34,8 @@ let cache: CatalogFile | null = null
 let cachedMtimeMs = -1
 
 /**
- * 目录读取（内存缓存 + mtime 失效）：
- * 月度自动更新脚本重写 catalog.json 后，无需重启进程即可生效。
+ * 目录读取（Node.js 内存缓存 + mtime 失效 + 字段归一化）：
+ * 月度/每日自动更新脚本重写 catalog.json 后，无需重启进程即可生效。
  */
 export async function getCatalog(): Promise<CatalogFile> {
   const file = path.join(process.cwd(), "data", "catalog.json")
@@ -42,7 +43,10 @@ export async function getCatalog(): Promise<CatalogFile> {
     const st = await stat(file)
     if (cache && st.mtimeMs === cachedMtimeMs) return cache
     const raw = await readFile(file, "utf8")
-    cache = JSON.parse(raw) as CatalogFile
+    const parsed = JSON.parse(raw) as CatalogFile
+    parsed.books = (parsed.books ?? []).map((b) => normalizeBookRecord(b))
+    parsed.total = parsed.books.length
+    cache = parsed
     cachedMtimeMs = st.mtimeMs
   } catch {
     // 文件缺失/损坏：沿用旧缓存，完全没有时返回空目录

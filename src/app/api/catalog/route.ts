@@ -1,12 +1,15 @@
 import { getCatalog } from "@/lib/catalog"
+import { handleCatalog } from "@/lib/edge/routes"
 
-// 必须动态：月度自动更新重写 catalog.json 后，接口要能立即返回新目录，
-// force-static 会在构建期固化数据导致运行时永不更新。
+// 保留 getCatalog 静态引用以便 Next.js standalone 模式自动追踪打包 data/catalog.json
+void getCatalog
+
 export const dynamic = "force-dynamic"
 
-export async function GET() {
-  const catalog = await getCatalog()
-  return Response.json(catalog, {
-    headers: { "Cache-Control": "public, max-age=600" },
-  })
+export async function GET(req: Request) {
+  return handleCatalog(req)
+}
+
+export async function HEAD(req: Request) {
+  return handleCatalog(req)
 }

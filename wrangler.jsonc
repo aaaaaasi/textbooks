@@ -1,0 +1,32 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "textbooks",
+  "main": "src/worker.ts",
+  "compatibility_date": "2025-04-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true
+  },
+  "build": {
+    "command": "node scripts/build-cf.mjs"
+  },
+  "assets": {
+    "directory": ".cf-dist/assets",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/preview/*"]
+  },
+  // 每日 UTC 03:00（北京时间 11:00）自动探测上游 data_version.json ETag，有变更则热更新全量目录
+  "triggers": {
+    "crons": ["0 3 * * *"]
+  }
+  // ── 可选持久化绑定（可在 Cloudflare 控制台绑定，也可取消下方注释写入配置）──
+  // 1) Workers KV：持久化 Cron 热更新的全量目录 + 跨边缘节点缓存详情/章节解析结果
+  // "kv_namespaces": [
+  //   { "binding": "CATALOG_KV", "id": "<YOUR_KV_NAMESPACE_ID>" }
+  // ],
+  // 2) Cloudflare R2：持久化新抓取的封面与高频 PDF，支持零回源 HTTP 206 Range 读取
+  // "r2_buckets": [
+  //   { "binding": "CACHE_BUCKET", "bucket_name": "textbooks-cache" }
+  // ]
+}

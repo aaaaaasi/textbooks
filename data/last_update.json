@@ -1,14 +1,14 @@
 {
   "ok": true,
   "trigger": "manual",
-  "total": 3579,
-  "revised": 1832,
+  "total": 3565,
+  "revised": 1817,
   "added": 0,
-  "removed": 0,
-  "cleared_pdfs": 1,
-  "pruned_covers": 0,
+  "removed": 14,
+  "cleared_pdfs": 0,
+  "pruned_covers": 6,
   "shards_failed": 0,
-  "duration_ms": 1556,
-  "started_at": "2026-10-01 10:28:03",
-  "finished_at": "2026-10-01 10:28:04"
+  "duration_ms": 7977,
+  "started_at": "2026-12-05 07:45:15",
+  "finished_at": "2026-12-05 07:45:23"
 }

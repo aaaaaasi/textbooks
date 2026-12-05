@@ -229,3 +229,40 @@ Stage Summary:
 - 四项需求全落地：教师用书/课件/专题课全收录（+654 条，带图文阅读）、每日 ETag 变更驱动同步、英文搜索可用、全站中英双语。
 - 仓库已同步（a955136），待用户平台重新部署后线上生效。
 - 注意事项：生产部署后首次启动会记录 ETag 基线（不触发更新）；浏览器对 /api/book 有 5 分钟缓存，目录更新后最多 5 分钟内旧元数据。
+
+---
+Task ID: 12
+Agent: Antigravity（基于 Gemini 4 Carbon 初始补丁续研完成）
+Task: Cloudflare Pages + Workers 生产级双栖改造、搜索/下载体验深度重构、分级强缓存、上游 tchMaterial-parser 同步与 Git 自动部署收官
+
+Work Log:
+1. 架构重构与 Cloudflare 双栖适配（基于 Gemini 4 Carbon 初始补丁并补齐关键缺口）：
+   - 搭建纯 Web Fetch 跨平台边缘核心 `src/lib/edge/`（router / routes / cache / catalog-provider / catalog-sync / cover-svg / types），一套路由代码同时服务 Cloudflare Workers（`src/worker.ts`）、Cloudflare Pages Functions（`functions/api/[[route]].ts` + `functions/preview/[id].ts`）与 Node.js standalone。
+   - 新增 `scripts/build-cf.mjs` 静态导出与资产打包脚本（自动暂存/恢复 `src/app/api` 与 `src/instrumentation.ts`，生成 `_headers`、`_redirects`、`_routes.json` 与 `/covers/index.json`）；移除废弃 `open-next.config.ts` 与旧 `next.config.ts`。
+   - 修复 Next.js 静态导出水合不一致（`src/app/page.tsx` 改为挂载后读取 URL 查询参数）及 Cloudflare Cache API 拒绝缓存 HTTP 206 响应问题（`src/lib/edge/cache.ts` 将 206 分片以 200 落盘再还原为 206 返回）。
+   - 修复静态导出/Workers 预览页及 API 响应安全头一致性（统一 `Referrer-Policy: no-referrer` 与 `X-Content-Type-Options: nosniff`）。
+2. 搜索体验重构与 `wu'li` 拼音缺陷根治：
+   - 整合 `src/lib/pinyin.ts`（100% 词库汉字覆盖、导出 `isPinyinSyllable`）、`src/lib/search.ts`（复合词切分、口语别名、中英检索、同音错别字纠错、关键词高亮）与 `src/lib/catalog-normalize.ts`（册次补全与自然排序）。
+   - 定位并修复线上问题「搜 `wu'li` 全出美术」：原分词逻辑剥离 `'` 后将 `wu` 与 `li` 拆为两个独立短 token，且前缀模糊将 `wu` 误匹配至「五（wu）年级美术」、`li` 误匹配至其他词首。现保留字母间隔音符，引入教材拼音词典 `PINYIN_LEXICON`、`mergeSpacedPinyinTokens` 与音节边界匹配的 `pySyllables` / `pyAltSyllables`，使 `wu'li` / `wu li` / `wuli` / `shu'xue` / `yu'wen` 100% 精准命中对应学科。
+3. 下载系统彻底重构（一键直下 + 多本并发）：
+   - 定位并修复线上问题「点击下载强弹保存位置框且不支持多本并发」：移除阻塞式 `showSaveFilePicker` 交互，改为后台 Range 分块拉取完毕后经 Blob `<a download>` + 260ms 错峰自动保存队列直接落入浏览器默认下载目录，并支持托盘秒级再次保存。
+   - 在 `src/lib/download-client.ts` 与 `src/lib/download-store.ts` 实现全局公平轮转并发调度器 `FairChunkScheduler`（全局 6 路并发、单本最多 4 路 × 4MB Range 分块），彻底解除「下载一本时其余按钮无响应」限制；首页卡片与详情弹窗按钮均实时展示该书下载百分比与完成态，下载托盘新增「全部取消」与「重试失败」。
+4. 全链路分级强缓存与速度优化：
+   - 为老版非修订教材（`!revised`）启用超长不可变缓存：PDF 30 天浏览器 / 1 年边缘 `immutable`（响应头标记 `X-Edition-Cache: legacy-immutable`）；详情 7 天浏览器 / 30 天边缘 / 30 天 KV（`X-Edition-Cache: legacy-long`）。修订版 PDF 7 天/30 天 SWR，详情 1 小时/24 小时 SWR / 7 天 KV。
+   - 封面、音频、幻灯片与排版 SVG 占位图全面配置强缓存及 Cloudflare `cf.cacheEverything` / `cacheTtlByStatus`；新增 `src/lib/static-covers.ts` 与 `/covers/index.json` 实现静态封面直出（零 Worker 调用配额消耗）。
+   - 加入 `r1/r2/r3` 上游镜像健康度动态排序（失败自动冷却降权）、首页卡片悬停元数据预热（`prefetchBookMeta`）、`pdf.js` 512KB Range 分块调优、`layout.tsx` `preconnect` 与 `_headers` Early Hints 预加载。
+5. 同步上游 `happycola233/tchMaterial-parser`（v4.2–v4.4）核心改进：
+   - `selectAudioPlayback` 按官网播放器优先级 `href → href-clip → href-ogg → source` 选取音频流（同步上游 commits `53337af9`、`d09686df`，彻底规避含逗号源文件名 CDN 400 与重复曲目）。
+   - 新增 `fetchBookChapters` 解析 `ebook_mapping` + `national_lesson/trees/{ebook_id}.json`，为无内置 PDF 书签的教材在阅读器侧边栏提供可点击官方章节目录（实测八下物理准确解析 28 节）。
+   - 新增基于 Web Crypto HMAC-SHA256 的可选 `buildNdAuthHeader`（设置 `SMARTEDU_AUTH_JSON` 即可生效）及 `special_edu` 详情接口回退。
+6. 定时更新验证与目录同步：
+   - 核实 Node.js 定时调度器（`src/lib/scheduler.ts`）与 Cloudflare Cron 边缘同步器（`src/lib/edge/catalog-sync.ts`）均完整保留；实测运行 `bun run update-catalog` 同步上游最新目录至 3,565 条（学生 2,584 / 教师 305 / 课件 353 / 专题 323，2022 修订版 1,817；自动清理 14 条下架教材与 6 张孤儿封面，更新 `data/version_check.json` ETag），并实测边缘 `syncCatalogOnEdge`（冷同步 9.8s、ETag 未变 268ms 跳过）。
+7. 线上实测验证与生产 Git 自动部署收官：
+   - 经 Cloudflare 线上临时实测部署 + 真实浏览器 E2E 与 `curl` 验证：`wu'li` 首位命中物理教材、3 本 PDF 并发下载与进度独立推进、无阻塞弹窗直下、老版 `immutable` 缓存头生效、官方章节目录与 pdf.js 渲染正常。
+   - 按正式 Cloudflare 账号绑定 Git 自动部署需求，移除所有匿名 `--temporary` 临时部署适配与限制（恢复 `wrangler.jsonc` 每日 Cron `0 3 * * *`、`scripts/build-cf.mjs` 默认 `CF_MAX_COVERS=all` 全量打包 2,596 张封面、移除 `package.json` 中 `cf:deploy:temp` 与冗余脚本）。
+   - 清理临时与冗余文件（删除 `open-next.config.ts`、`dev.log`、`server.log`、`tool-results/` 并加入 `.gitignore`，完整保留既有 git 历史），更新 `README.md` 与 `worklog.md` 并完整署名提交推送至 GitHub。
+
+Stage Summary:
+- 全部功能、性能、上游同步与 Cloudflare 正式账号 Git 自动部署配置已就绪并通过类型检查、Lint、单元测试（12/12）与全量 Cloudflare 静态资产构建验证。
+- 仓库可直接绑定 Cloudflare Pages 或 Cloudflare Workers Builds 实现推送即部署。
+

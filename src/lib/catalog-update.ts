@@ -23,6 +23,7 @@ import { appendFileSync, closeSync, openSync, statSync, unlinkSync } from "fs"
 import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "fs/promises"
 import path from "path"
 import { fetchJsonRetry } from "./smartedu"
+import { normalizeBookRecord } from "./catalog-normalize"
 
 const ROOT = process.cwd()
 const DATA_DIR = path.join(ROOT, "data")
@@ -284,7 +285,7 @@ async function buildBooks(): Promise<{ books: Rec[]; shardsFailed: number }> {
       }
       rec.revised =
         rec.title.includes("2022年版课程标准修订") || rec.title.includes("2022年版课程标准")
-      books.push(rec)
+      books.push(normalizeBookRecord(rec))
     }
   }
   return { books, shardsFailed }
